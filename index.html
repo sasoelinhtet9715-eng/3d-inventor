@@ -16,7 +16,6 @@
     }
     #canvas-container { width: 100vw; height: 100vh; }
 
-    /* Top Info Panel */
     #info-panel {
       position: fixed;
       top: 12px;
@@ -32,7 +31,6 @@
     #part-name { font-size: 16px; font-weight: bold; color: #38bdf8; }
     #part-desc { font-size: 13px; color: #cbd5e1; margin-top: 4px; }
 
-    /* Bottom Control Panel */
     #controls {
       position: fixed;
       bottom: 14px;
@@ -59,14 +57,13 @@
     }
     .btn-row {
       display: flex;
-      gap: 8px;
+      gap: 6px;
       flex-wrap: wrap;
     }
     button {
       flex: 1;
-      min-width: 72px;
-      padding: 8px 10px;
-      border: none;
+      min-width: 64px;
+      padding: 8px 8px;
       border-radius: 8px;
       background: #1e293b;
       color: #f8fafc;
@@ -76,6 +73,8 @@
     }
     button:active { background: #38bdf8; color: #0f172a; }
     button.active { background: #0284c7; border-color: #38bdf8; }
+    button.danger { border-color: #ef4444; color: #fca5a5; }
+    button.danger:disabled { opacity: 0.45; border-color: #475569; color: #94a3b8; }
   </style>
 </head>
 <body>
@@ -95,12 +94,12 @@
     <div class="btn-row">
       <button id="btn-xray">X-Ray: OFF</button>
       <button id="btn-add-box">+ Box</button>
-      <button id="btn-add-cyl">+ Cylinder</button>
+      <button id="btn-add-cyl">+ Cyl</button>
+      <button id="btn-delete" class="danger" disabled>Delete</button>
       <button id="btn-reset">Reset</button>
     </div>
   </div>
 
-  <!-- Three.js & OrbitControls via CDN -->
   <script type="importmap">
     {
       "imports": {
@@ -130,7 +129,6 @@
     controls.enableDamping = true;
     controls.dampingFactor = 0.08;
 
-    // Lights
     scene.add(new THREE.AmbientLight(0xffffff, 0.65));
     const dirLight = new THREE.DirectionalLight(0xffffff, 1.1);
     dirLight.position.set(5, 8, 5);
@@ -139,23 +137,24 @@
     backLight.position.set(-5, -3, -5);
     scene.add(backLight);
 
-    // Grid floor
     const grid = new THREE.GridHelper(10, 10, 0x334155, 0x1e293b);
     grid.position.y = -1.6;
     scene.add(grid);
 
-    // Parts list
     const parts = [];
     const assemblyGroup = new THREE.Group();
     scene.add(assemblyGroup);
 
-    function createPart(name, desc, geometry, color, basePos, explodeOffset, isShell = false) {
+    let xrayOn = false;
+
+    function createPart(name, desc, geometry, color, basePos, explodeOffset, isShell = false, isCustom = false) {
       const mat = new THREE.MeshStandardMaterial({
         color,
         metalness: 0.35,
         roughness: 0.4,
         transparent: isShell,
-        opacity: 1
+        opacity: isShell && xrayOn ? 0.25 : 1,
+        depthWrite: !(isShell && xrayOn)
       });
       const mesh = new THREE.Mesh(geometry, mat);
       mesh.position.set(...basePos);
@@ -165,14 +164,14 @@
         basePos: new THREE.Vector3(...basePos),
         explodeOffset: new THREE.Vector3(...explodeOffset),
         baseColor: new THREE.Color(color),
-        isShell
+        isShell,
+        isCustom
       };
       assemblyGroup.add(mesh);
       parts.push(mesh);
       return mesh;
     }
 
-    // Build a sample mechanical motor unit
     createPart(
       "Outer Shell (အပြင်ခွံ)",
       "ပစ္စည်း: Aluminum Alloy | အတွင်းစက်အစိတ်အပိုင်းများကို ကာကွယ်ပေးသည်။",
@@ -180,7 +179,8 @@
       0x475569,
       [0, 0, 0],
       [0, 0, -2.2],
-      true
+      true,
+      false
     );
 
     createPart(
@@ -189,7 +189,9 @@
       new THREE.CylinderGeometry(0.75, 0.75, 1.4, 24),
       0xf97316,
       [0, 0, 0],
-      [0, 0, 0]
+      [0, 0, 0],
+      false,
+      false
     );
 
     createPart(
@@ -198,7 +200,9 @@
       new THREE.CylinderGeometry(0.22, 0.22, 2.8, 16),
       0xe2e8f0,
       [0, 0.3, 0],
-      [0, 2.1, 0]
+      [0, 2.1, 0],
+      false,
+      false
     );
 
     createPart(
@@ -208,7 +212,8 @@
       0x0284c7,
       [0, 1.15, 0],
       [0, 1.4, 0],
-      true
+      true,
+      false
     );
 
     createPart(
@@ -217,16 +222,32 @@
       new THREE.BoxGeometry(2.2, 0.3, 2.2),
       0x334155,
       [0, -1.25, 0],
-      [0, -1.2, 0]
+      [0, -1.2, 0],
+      false,
+      false
     );
 
-    // Raycaster for part selection
     const raycaster = new THREE.Raycaster();
     const pointer = new THREE.Vector2();
     let selectedPart = null;
 
     const partNameEl = document.getElementById('part-name');
     const partDescEl = document.getElementById('part-desc');
+    const btnDelete = document.getElementById('btn-delete');
+
+    function syncDeleteButton() {
+      btnDelete.disabled = !(selectedPart && selectedPart.userData.isCustom);
+    }
+
+    function clearSelection() {
+      if (selectedPart) {
+        selectedPart.material.emissive.setHex(0x000000);
+        selectedPart = null;
+      }
+      partNameEl.textContent = "3D အစိတ်အပိုင်းကို တို့ကြည့်ပါ";
+      partDescEl.textContent = "လက်ဖြင့်လှည့်ကြည့်ပါ | Slider ဖြင့် အတွင်းပိုင်းကို ခွဲကြည့်နိုင်ပါသည်။";
+      syncDeleteButton();
+    }
 
     function onSelect(event) {
       const rect = renderer.domElement.getBoundingClientRect();
@@ -247,11 +268,12 @@
         selectedPart = intersects[0].object;
         selectedPart.material.emissive.setHex(0x1d4ed8);
         partNameEl.textContent = selectedPart.userData.name;
-        partDescEl.textContent = selectedPart.userData.desc;
+        partDescEl.textContent = selectedPart.userData.isCustom
+          ? selectedPart.userData.desc + " | Delete နှိပ်၍ ဖျက်နိုင်သည်။"
+          : selectedPart.userData.desc;
+        syncDeleteButton();
       } else {
-        selectedPart = null;
-        partNameEl.textContent = "3D အစိတ်အပိုင်းကို တို့ကြည့်ပါ";
-        partDescEl.textContent = "လက်ဖြင့်လှည့်ကြည့်ပါ | Slider ဖြင့် အတွင်းပိုင်းကို ခွဲကြည့်နိုင်ပါသည်။";
+        clearSelection();
       }
     }
 
@@ -264,7 +286,6 @@
       if (dist < 6) onSelect(e);
     });
 
-    // Explode Slider
     const explodeSlider = document.getElementById('explode-slider');
     const explodeVal = document.getElementById('explode-val');
 
@@ -277,8 +298,6 @@
     }
     explodeSlider.addEventListener('input', updateExplode);
 
-    // X-Ray Toggle
-    let xrayOn = false;
     const btnXray = document.getElementById('btn-xray');
     btnXray.addEventListener('click', () => {
       xrayOn = !xrayOn;
@@ -292,7 +311,6 @@
       });
     });
 
-    // Simple Builder: Add custom parts
     let customCount = 0;
     document.getElementById('btn-add-box').addEventListener('click', () => {
       customCount++;
@@ -304,7 +322,9 @@
         new THREE.BoxGeometry(0.6, 0.6, 0.6),
         0x22c55e,
         [x, y, 0.8],
-        [x * 0.5, 0.8, 0.5]
+        [x * 0.5, 0.8, 0.5],
+        false,
+        true
       );
       updateExplode();
     });
@@ -319,12 +339,24 @@
         new THREE.CylinderGeometry(0.3, 0.3, 0.8, 20),
         0xeab308,
         [x, y, -0.8],
-        [x * 0.5, 0.8, -0.5]
+        [x * 0.5, 0.8, -0.5],
+        false,
+        true
       );
       updateExplode();
     });
 
-    // Reset View
+    btnDelete.addEventListener('click', () => {
+      if (!selectedPart || !selectedPart.userData.isCustom) return;
+      const target = selectedPart;
+      clearSelection();
+      assemblyGroup.remove(target);
+      target.geometry.dispose();
+      target.material.dispose();
+      const idx = parts.indexOf(target);
+      if (idx !== -1) parts.splice(idx, 1);
+    });
+
     document.getElementById('btn-reset').addEventListener('click', () => {
       explodeSlider.value = 0;
       updateExplode();
@@ -333,14 +365,12 @@
       controls.update();
     });
 
-    // Resize handler
     window.addEventListener('resize', () => {
       camera.aspect = window.innerWidth / window.innerHeight;
       camera.updateProjectionMatrix();
       renderer.setSize(window.innerWidth, window.innerHeight);
     });
 
-    // Render loop
     function animate() {
       requestAnimationFrame(animate);
       controls.update();
