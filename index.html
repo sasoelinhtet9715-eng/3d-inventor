@@ -1,0 +1,352 @@
+<!DOCTYPE html>
+<html lang="my">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no" />
+  <title>3D Inventor Prototype</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: sans-serif;
+      background: #0f172a;
+      color: #f8fafc;
+      overflow: hidden;
+      height: 100vh;
+      touch-action: none;
+    }
+    #canvas-container { width: 100vw; height: 100vh; }
+
+    /* Top Info Panel */
+    #info-panel {
+      position: fixed;
+      top: 12px;
+      left: 12px;
+      right: 12px;
+      background: rgba(15, 23, 42, 0.85);
+      border: 1px solid #334155;
+      border-radius: 12px;
+      padding: 12px 14px;
+      backdrop-filter: blur(6px);
+      pointer-events: none;
+    }
+    #part-name { font-size: 16px; font-weight: bold; color: #38bdf8; }
+    #part-desc { font-size: 13px; color: #cbd5e1; margin-top: 4px; }
+
+    /* Bottom Control Panel */
+    #controls {
+      position: fixed;
+      bottom: 14px;
+      left: 12px;
+      right: 12px;
+      background: rgba(15, 23, 42, 0.88);
+      border: 1px solid #334155;
+      border-radius: 14px;
+      padding: 12px;
+      backdrop-filter: blur(6px);
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .slider-row {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-size: 13px;
+    }
+    .slider-row input[type="range"] {
+      flex: 1;
+      accent-color: #38bdf8;
+    }
+    .btn-row {
+      display: flex;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    button {
+      flex: 1;
+      min-width: 72px;
+      padding: 8px 10px;
+      border: none;
+      border-radius: 8px;
+      background: #1e293b;
+      color: #f8fafc;
+      font-size: 12px;
+      font-weight: bold;
+      border: 1px solid #475569;
+    }
+    button:active { background: #38bdf8; color: #0f172a; }
+    button.active { background: #0284c7; border-color: #38bdf8; }
+  </style>
+</head>
+<body>
+  <div id="canvas-container"></div>
+
+  <div id="info-panel">
+    <div id="part-name">3D အစိတ်အပိုင်းကို တို့ကြည့်ပါ</div>
+    <div id="part-desc">လက်ဖြင့်လှည့်ကြည့်ပါ | အောက်က Slider ဖြင့် အတွင်းပိုင်းကို ခွဲကြည့်နိုင်ပါသည်။</div>
+  </div>
+
+  <div id="controls">
+    <div class="slider-row">
+      <span>Explode</span>
+      <input type="range" id="explode-slider" min="0" max="1" step="0.01" value="0" />
+      <span id="explode-val">0%</span>
+    </div>
+    <div class="btn-row">
+      <button id="btn-xray">X-Ray: OFF</button>
+      <button id="btn-add-box">+ Box</button>
+      <button id="btn-add-cyl">+ Cylinder</button>
+      <button id="btn-reset">Reset</button>
+    </div>
+  </div>
+
+  <!-- Three.js & OrbitControls via CDN -->
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+        "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+      }
+    }
+  </script>
+
+  <script type="module">
+    import * as THREE from 'three';
+    import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+
+    const container = document.getElementById('canvas-container');
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x0f172a);
+
+    const camera = new THREE.PerspectiveCamera(45, window.innerWidth / window.innerHeight, 0.1, 100);
+    camera.position.set(4.5, 3.2, 5.5);
+
+    const renderer = new THREE.WebGLRenderer({ antialias: true });
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    container.appendChild(renderer.domElement);
+
+    const controls = new OrbitControls(camera, renderer.domElement);
+    controls.enableDamping = true;
+    controls.dampingFactor = 0.08;
+
+    // Lights
+    scene.add(new THREE.AmbientLight(0xffffff, 0.65));
+    const dirLight = new THREE.DirectionalLight(0xffffff, 1.1);
+    dirLight.position.set(5, 8, 5);
+    scene.add(dirLight);
+    const backLight = new THREE.DirectionalLight(0x38bdf8, 0.5);
+    backLight.position.set(-5, -3, -5);
+    scene.add(backLight);
+
+    // Grid floor
+    const grid = new THREE.GridHelper(10, 10, 0x334155, 0x1e293b);
+    grid.position.y = -1.6;
+    scene.add(grid);
+
+    // Parts list
+    const parts = [];
+    const assemblyGroup = new THREE.Group();
+    scene.add(assemblyGroup);
+
+    function createPart(name, desc, geometry, color, basePos, explodeOffset, isShell = false) {
+      const mat = new THREE.MeshStandardMaterial({
+        color,
+        metalness: 0.35,
+        roughness: 0.4,
+        transparent: isShell,
+        opacity: 1
+      });
+      const mesh = new THREE.Mesh(geometry, mat);
+      mesh.position.set(...basePos);
+      mesh.userData = {
+        name,
+        desc,
+        basePos: new THREE.Vector3(...basePos),
+        explodeOffset: new THREE.Vector3(...explodeOffset),
+        baseColor: new THREE.Color(color),
+        isShell
+      };
+      assemblyGroup.add(mesh);
+      parts.push(mesh);
+      return mesh;
+    }
+
+    // Build a sample mechanical motor unit
+    createPart(
+      "Outer Shell (အပြင်ခွံ)",
+      "ပစ္စည်း: Aluminum Alloy | အတွင်းစက်အစိတ်အပိုင်းများကို ကာကွယ်ပေးသည်။",
+      new THREE.CylinderGeometry(1.15, 1.15, 2.2, 32, 1, false),
+      0x475569,
+      [0, 0, 0],
+      [0, 0, -2.2],
+      true
+    );
+
+    createPart(
+      "Core Motor (အတွင်းမော်တာ)",
+      "ပစ္စည်း: Copper & Steel | လျှပ်စစ်စွမ်းအင်ကို လှည့်ပတ်အားအဖြစ် ပြောင်းလဲပေးသည်။",
+      new THREE.CylinderGeometry(0.75, 0.75, 1.4, 24),
+      0xf97316,
+      [0, 0, 0],
+      [0, 0, 0]
+    );
+
+    createPart(
+      "Front Shaft & Gear (ရှေ့ဝင်ရိုး)",
+      "ပစ္စည်း: Hardened Steel | မော်တာအားကို အပြင်ဘက်သို့ ပို့ဆောင်ပေးသည်။",
+      new THREE.CylinderGeometry(0.22, 0.22, 2.8, 16),
+      0xe2e8f0,
+      [0, 0.3, 0],
+      [0, 2.1, 0]
+    );
+
+    createPart(
+      "Top Cap (အပေါ်အဖုံး)",
+      "ပစ္စည်း: Reinforced Plastic | ဖုန်နှင့် ရေမဝင်ရန် အပေါ်မှ ပိတ်ဆို့ပေးသည်။",
+      new THREE.CylinderGeometry(1.18, 1.18, 0.3, 32),
+      0x0284c7,
+      [0, 1.15, 0],
+      [0, 1.4, 0],
+      true
+    );
+
+    createPart(
+      "Bottom Base (အောက်ခံပြား)",
+      "ပစ္စည်း: Cast Iron | စက်တစ်ခုလုံးကို မြဲမြံစွာ ထိန်းထားပေးသည်။",
+      new THREE.BoxGeometry(2.2, 0.3, 2.2),
+      0x334155,
+      [0, -1.25, 0],
+      [0, -1.2, 0]
+    );
+
+    // Raycaster for part selection
+    const raycaster = new THREE.Raycaster();
+    const pointer = new THREE.Vector2();
+    let selectedPart = null;
+
+    const partNameEl = document.getElementById('part-name');
+    const partDescEl = document.getElementById('part-desc');
+
+    function onSelect(event) {
+      const rect = renderer.domElement.getBoundingClientRect();
+      const clientX = event.changedTouches ? event.changedTouches[0].clientX : event.clientX;
+      const clientY = event.changedTouches ? event.changedTouches[0].clientY : event.clientY;
+
+      pointer.x = ((clientX - rect.left) / rect.width) * 2 - 1;
+      pointer.y = -((clientY - rect.top) / rect.height) * 2 + 1;
+
+      raycaster.setFromCamera(pointer, camera);
+      const intersects = raycaster.intersectObjects(parts);
+
+      if (selectedPart) {
+        selectedPart.material.emissive.setHex(0x000000);
+      }
+
+      if (intersects.length > 0) {
+        selectedPart = intersects[0].object;
+        selectedPart.material.emissive.setHex(0x1d4ed8);
+        partNameEl.textContent = selectedPart.userData.name;
+        partDescEl.textContent = selectedPart.userData.desc;
+      } else {
+        selectedPart = null;
+        partNameEl.textContent = "3D အစိတ်အပိုင်းကို တို့ကြည့်ပါ";
+        partDescEl.textContent = "လက်ဖြင့်လှည့်ကြည့်ပါ | Slider ဖြင့် အတွင်းပိုင်းကို ခွဲကြည့်နိုင်ပါသည်။";
+      }
+    }
+
+    let downPos = { x: 0, y: 0 };
+    renderer.domElement.addEventListener('pointerdown', e => {
+      downPos = { x: e.clientX, y: e.clientY };
+    });
+    renderer.domElement.addEventListener('pointerup', e => {
+      const dist = Math.hypot(e.clientX - downPos.x, e.clientY - downPos.y);
+      if (dist < 6) onSelect(e);
+    });
+
+    // Explode Slider
+    const explodeSlider = document.getElementById('explode-slider');
+    const explodeVal = document.getElementById('explode-val');
+
+    function updateExplode() {
+      const t = parseFloat(explodeSlider.value);
+      explodeVal.textContent = Math.round(t * 100) + '%';
+      parts.forEach(p => {
+        p.position.copy(p.userData.basePos).addScaledVector(p.userData.explodeOffset, t);
+      });
+    }
+    explodeSlider.addEventListener('input', updateExplode);
+
+    // X-Ray Toggle
+    let xrayOn = false;
+    const btnXray = document.getElementById('btn-xray');
+    btnXray.addEventListener('click', () => {
+      xrayOn = !xrayOn;
+      btnXray.textContent = xrayOn ? 'X-Ray: ON' : 'X-Ray: OFF';
+      btnXray.classList.toggle('active', xrayOn);
+      parts.forEach(p => {
+        if (p.userData.isShell) {
+          p.material.opacity = xrayOn ? 0.25 : 1;
+          p.material.depthWrite = !xrayOn;
+        }
+      });
+    });
+
+    // Simple Builder: Add custom parts
+    let customCount = 0;
+    document.getElementById('btn-add-box').addEventListener('click', () => {
+      customCount++;
+      const x = (Math.random() - 0.5) * 3.5;
+      const y = 0.5 + Math.random() * 1.2;
+      createPart(
+        `Custom Box #${customCount}`,
+        "ကိုယ်တိုင်ထည့်ထားသော အစိတ်အပိုင်းအသစ် (Box)",
+        new THREE.BoxGeometry(0.6, 0.6, 0.6),
+        0x22c55e,
+        [x, y, 0.8],
+        [x * 0.5, 0.8, 0.5]
+      );
+      updateExplode();
+    });
+
+    document.getElementById('btn-add-cyl').addEventListener('click', () => {
+      customCount++;
+      const x = (Math.random() - 0.5) * 3.5;
+      const y = 0.5 + Math.random() * 1.2;
+      createPart(
+        `Custom Cylinder #${customCount}`,
+        "ကိုယ်တိုင်ထည့်ထားသော အစိတ်အပိုင်းအသစ် (Cylinder)",
+        new THREE.CylinderGeometry(0.3, 0.3, 0.8, 20),
+        0xeab308,
+        [x, y, -0.8],
+        [x * 0.5, 0.8, -0.5]
+      );
+      updateExplode();
+    });
+
+    // Reset View
+    document.getElementById('btn-reset').addEventListener('click', () => {
+      explodeSlider.value = 0;
+      updateExplode();
+      camera.position.set(4.5, 3.2, 5.5);
+      controls.target.set(0, 0, 0);
+      controls.update();
+    });
+
+    // Resize handler
+    window.addEventListener('resize', () => {
+      camera.aspect = window.innerWidth / window.innerHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(window.innerWidth, window.innerHeight);
+    });
+
+    // Render loop
+    function animate() {
+      requestAnimationFrame(animate);
+      controls.update();
+      renderer.render(scene, camera);
+    }
+    animate();
+  </script>
+</body>
+</html>
